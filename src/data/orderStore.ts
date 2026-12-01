@@ -424,15 +424,36 @@ async function getPartialPaymentsSummary(): Promise<PartialPaymentsSummary> {
   return { count: rows.length, balance: Math.round(balance * 100) / 100, oldestAt, over7d };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Philippine time is UTC+8 all year (no DST).
+const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/** Midnight today in Asia/Manila, as a UTC ISO string. */
+function startOfManilaDay(now = Date.now()): string {
+  return new Date(Math.floor((now + MANILA_OFFSET_MS) / DAY_MS) * DAY_MS - MANILA_OFFSET_MS).toISOString();
+}
+
+// Orders created today (Philippine time), any status — the portal's Orders nav badge.
+async function countOrdersCreatedToday(): Promise<number> {
+  const { count, error } = await supabase
+    .from('orders')
+    .select('id', { count: 'exact', head: true })
+    .gte('created_at', startOfManilaDay());
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
 export async function getOrderStats(): Promise<OrderStats> {
-  const [{ data, error }, partialPayments] = await Promise.all([
+  const [{ data, error }, partialPayments, createdToday] = await Promise.all([
     supabase.rpc('order_stats'),
     getPartialPaymentsSummary(),
+    countOrdersCreatedToday(),
   ]);
   if (error) throw new Error(error.message);
   const row = data as unknown as OrderStatsRow;
   return {
     partialPayments,
+    createdToday,
     byStatus: row.byStatus ?? {},
     // Left undefined (so it's dropped from the JSON) when the database's order_stats() predates
     // the aging migration — the portal then hides its aging hints instead of showing every order
