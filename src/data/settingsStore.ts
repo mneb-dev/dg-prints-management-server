@@ -51,7 +51,22 @@ export async function getSettings(): Promise<AppSettings> {
   return mapRowToSettings(data as unknown as AppSettingsRow);
 }
 
+// Short cache for the public shop's read-only routes, which read settings on every request. Each
+// server instance keeps its own copy: this instance's own updateSettings clears it, others pick up a
+// change within SETTINGS_CACHE_MS. Anything that charges money (checkout) uses getSettings() instead.
+const SETTINGS_CACHE_MS = 30_000;
+let settingsCache: { value: AppSettings; expiresAt: number } | null = null;
+
+export async function getSettingsCached(): Promise<AppSettings> {
+  const now = Date.now();
+  if (settingsCache && settingsCache.expiresAt > now) return settingsCache.value;
+  const value = await getSettings();
+  settingsCache = { value, expiresAt: now + SETTINGS_CACHE_MS };
+  return value;
+}
+
 export async function updateSettings(input: AppSettingsInput): Promise<AppSettings> {
+  settingsCache = null;
   const patch: Record<string, unknown> = {};
   if (input.shippingFee !== undefined) patch.shipping_fee = input.shippingFee;
   if (input.shippingRates !== undefined) {

@@ -120,6 +120,14 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   added then dropped — `20261127100000_drop_order_tracking_number.sql`, applied AFTER deploying the server that no
   longer selects it). `POST /orders/spx-bookings` (admin/superadmin + `manage_orders`) marks the order numbers in
   SPX's order report arranged (`dryRun` previews).
+- **Dashboard sales data**: `GET /orders/sales-points?dateFrom&dateTo[&createdBy]` (`listSalesPoints`) returns
+  only `id, createdAt, createdBy, status, total, payment.{status,balance}` per order — the portal's sales chart
+  uses it instead of paging full orders through `list_orders`.
+- **`list_orders`** (latest: `20261202092000_list_orders_dynamic.sql`) is plpgsql building its SQL per call
+  (only the filters that are set, one real ORDER BY). Any change to its filters/sort/output must keep the old
+  semantics; `supabase/checks/list_orders_equivalence.sql` compares it against the previous version on dev.
+- **Settings cache**: `getSettingsCached()` (30 s, per server instance, cleared by `updateSettings`) is for the
+  public shop's read-only routes only; anything that charges money (checkout) uses `getSettings()`.
 - IDs for new products/options/pricing entries are generated client-side in `productStore.ts` via
   `randomUUID()` (`forceNewIds` in `normalizeOptions`/`normalizePricing`), not left to the DB default, so the
   RPC payload always has ids to upsert against.

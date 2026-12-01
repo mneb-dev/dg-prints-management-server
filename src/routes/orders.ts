@@ -7,14 +7,17 @@ import {
   getOrder,
   getOrderStats,
   listOrders,
+  listSalesPoints,
   listTopCustomers,
+  markOrdersArranged,
   saveOrRequest,
   searchCustomers,
   setOrderArranged,
   updateOrder,
 } from '../data/orderStore.js';
-import { getProduct } from '../data/productStore.js';
-import { getUser } from '../data/userStore.js';
+import type { Order } from '../types/order.js';
+import { getProductStatuses } from '../data/productStore.js';
+import { findExistingUserIds } from '../data/userStore.js';
 import { CUSTOMER_RANKING_WINDOW_DAYS } from '../config/env.js';
 import { requireAuth, requirePermission, requireRole } from '../middleware/auth.js';
 import { NOTES_MAX_LENGTH } from '../utils/limits.js';
@@ -39,16 +42,19 @@ async function validateActiveProducts(items: unknown): Promise<string | null> {
     ),
   ];
   if (ids.length === 0) return null;
-  const products = await Promise.all(ids.map((id) => getProduct(id)));
-  const missingIndex = products.findIndex((product) => !product);
-  if (missingIndex !== -1) {
-    return `Product not found: ${ids[missingIndex]}`;
+  const byId = await getProductStatuses(ids);
+  // Same checks and messages as before, in item order: the first missing product, then the first
+  // inactive one.
+  const missing = ids.find((id) => !byId.has(id));
+  if (missing) {
+    return `Product not found: ${missing}`;
   }
-  const inactive = products.find(
-    (product) => product && (product.status !== 'Active' || product.deletedAt)
-  );
-  if (inactive) {
-    return `Cannot save order: product "${inactive.name}" is inactive.`;
+  const inactiveId = ids.find((id) => {
+    const product = byId.get(id)!;
+    return product.status !== 'Active' || product.deletedAt;
+  });
+  if (inactiveId) {
+    return `Cannot save order: product "${byId.get(inactiveId)!.name}" is inactive.`;
   }
   return null;
 }
@@ -77,8 +83,8 @@ async function validateLayoutBy(layoutFee: unknown, layoutBy: unknown): Promise<
   if (typeof layoutBy !== 'string' || !layoutBy.trim()) {
     return '"layoutBy" is required when "layoutFee" is greater than 0';
   }
-  const user = await getUser(layoutBy);
-  if (!user) {
+  const existing = await findExistingUserIds([layoutBy]);
+  if (!existing.has(layoutBy)) {
     return `User not found: ${layoutBy}`;
   }
   return null;
@@ -198,14 +204,18 @@ async function validateAdminMetadata(
       return { status: 400, error: `"${key}" cannot be in the future` };
     }
   }
-  for (const key of ['createdBy', 'statusUpdatedBy'] as const) {
+  const userKeys = ['createdBy', 'statusUpdatedBy'] as const;
+  // Both ids looked up in one query, then checked in the original order, so the same error wins.
+  const existing = await findExistingUserIds(
+    userKeys.map((key) => body[key]).filter((value): value is string => typeof value === 'string')
+  );
+  for (const key of userKeys) {
     const value = body[key];
     if (value === undefined || value === null) continue;
     if (typeof value !== 'string') {
       return { status: 400, error: `"${key}" must be a user id` };
     }
-    const user = await getUser(value);
-    if (!user) {
+    if (!existing.has(value)) {
       return { status: 400, error: `User not found: ${value}` };
     }
   }
@@ -266,6 +276,33 @@ router.get('/', async (req, res, next) => {
       arranged,
     });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Registered before '/:id' so "sales-points" isn't matched as an order id. The dashboard sales
+// chart's data: only the fields it sums, for every order created in [dateFrom, dateTo] (both
+// required, inclusive, YYYY-MM-DD — same date handling as GET /orders), optionally one creator's.
+router.get('/sales-points', async (req, res, next) => {
+  try {
+    const dateFromRaw = queryString(req.query.dateFrom);
+    const dateToRaw = queryString(req.query.dateTo);
+    if (
+      !dateFromRaw ||
+      !dateToRaw ||
+      Number.isNaN(Date.parse(dateFromRaw)) ||
+      Number.isNaN(Date.parse(dateToRaw))
+    ) {
+      res.status(400).json({ error: '"dateFrom" and "dateTo" are required valid dates (YYYY-MM-DD)' });
+      return;
+    }
+    const points = await listSalesPoints({
+      dateFrom: new Date(dateFromRaw).toISOString(),
+      dateTo: new Date(`${dateToRaw}T23:59:59.999`).toISOString(),
+      createdBy: queryString(req.query.createdBy) || undefined,
+    });
+    res.json({ items: points });
   } catch (err) {
     next(err);
   }
@@ -351,6 +388,7 @@ router.post('/spx-bookings', requireRole('admin', 'superadmin'), requirePermissi
     const byNumber = new Map(found.map((order) => [order.orderNumber.toUpperCase(), order]));
 
     const seen = new Set<string>();
+    const toArrange: string[] = [];
     const results: { orderNumber: string; status: SpxBookingStatus; orderId?: string; customerName?: string }[] = [];
     for (const orderNumber of numbers) {
       if (!orderNumber) {
@@ -373,9 +411,11 @@ router.post('/spx-bookings', requireRole('admin', 'superadmin'), requirePermissi
         results.push({ ...info, status: 'already_arranged' });
         continue;
       }
-      if (!dryRun) await setOrderArranged(order.id, true);
+      toArrange.push(order.id);
       results.push({ ...info, status: dryRun ? 'will_arrange' : 'arranged' });
     }
+    // One update for every order to mark, instead of an update + reload per order.
+    if (!dryRun) await markOrdersArranged(toArrange);
     res.json({ dryRun, results });
   } catch (err) {
     next(err);
@@ -444,6 +484,12 @@ router.post('/', requirePermission('manage_orders'), async (req, res, next) => {
   }
 });
 
+/** The value of a settled promise, or its error re-thrown. */
+function settledValue<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
+}
+
 const PAID_ONLINE_LOCKED =
   'This order was paid online through PayMongo — its payment can only be marked Refunded.';
 
@@ -452,9 +498,8 @@ const PAID_ONLINE_LOCKED =
  * staff may only mark them refunded (after refunding in PayMongo), and can't move them to another
  * channel. Sending the payment/channel back unchanged (the edit form does) is fine.
  */
-async function validatePaidOnlineLock(id: string, body: Record<string, unknown>): Promise<string | null> {
+function validatePaidOnlineLock(existing: Order | undefined, body: Record<string, unknown>): string | null {
   if (body.payment === undefined && body.channel === undefined) return null;
-  const existing = await getOrder(id);
   if (!existing?.paidOnline) return null;
 
   if (typeof body.channel === 'string' && body.channel !== existing.channel) return PAID_ONLINE_LOCKED;
@@ -474,10 +519,19 @@ async function validatePaidOnlineLock(id: string, body: Record<string, unknown>)
 
 router.put('/:id', requirePermission('manage_orders'), async (req, res, next) => {
   try {
-    const metadataError = await validateAdminMetadata(
-      (req.body ?? {}) as Record<string, unknown>,
-      req.user?.role
-    );
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    // The lookups are independent, so they run together; their results are still checked below in
+    // the original order, so the same error is reported as before. The order is read once here and
+    // reused by the paid-online check and updateOrder.
+    // allSettled + settledValue: a lookup that throws only surfaces at its original turn, after
+    // any earlier validation error.
+    const [metadataResult, productResult, layoutByResult, existingResult] = await Promise.allSettled([
+      validateAdminMetadata(body, req.user?.role),
+      validateActiveProducts(req.body?.items),
+      validateLayoutBy(req.body?.layoutFee, req.body?.layoutBy),
+      getOrder(req.params.id),
+    ]);
+    const metadataError = settledValue(metadataResult);
     if (metadataError) {
       res.status(metadataError.status).json({ error: metadataError.error });
       return;
@@ -492,7 +546,7 @@ router.put('/:id', requirePermission('manage_orders'), async (req, res, next) =>
       res.status(400).json({ error: customerPhoneError });
       return;
     }
-    const productError = await validateActiveProducts(req.body?.items);
+    const productError = settledValue(productResult);
     if (productError) {
       res.status(400).json({ error: productError });
       return;
@@ -507,7 +561,7 @@ router.put('/:id', requirePermission('manage_orders'), async (req, res, next) =>
       res.status(400).json({ error: additionalFeesNotesError });
       return;
     }
-    const layoutByError = await validateLayoutBy(req.body?.layoutFee, req.body?.layoutBy);
+    const layoutByError = settledValue(layoutByResult);
     if (layoutByError) {
       res.status(400).json({ error: layoutByError });
       return;
@@ -522,12 +576,15 @@ router.put('/:id', requirePermission('manage_orders'), async (req, res, next) =>
       res.status(400).json({ error: itemNotesError });
       return;
     }
-    const lockError = await validatePaidOnlineLock(req.params.id, (req.body ?? {}) as Record<string, unknown>);
+    const existing = settledValue(existingResult);
+    const lockError = validatePaidOnlineLock(existing, body);
     if (lockError) {
       res.status(409).json({ error: lockError });
       return;
     }
-    const updated = await updateOrder(req.params.id, withNormalizedShippingAddress(req.body ?? {}), req.user!.sub);
+    const updated = existing
+      ? await updateOrder(req.params.id, withNormalizedShippingAddress(body), req.user!.sub, existing)
+      : undefined;
     if (!updated) {
       res.status(404).json({ error: `Order not found: ${req.params.id}` });
       return;

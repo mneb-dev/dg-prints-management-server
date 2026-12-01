@@ -222,6 +222,26 @@ export async function listProducts(params: ListProductsParams): Promise<ListProd
   };
 }
 
+/** Just enough of each product to check it can be ordered (name, status, deleted flag), in one
+ * query — instead of loading every product's options, pricing and images to read three fields. */
+export async function getProductStatuses(
+  ids: string[]
+): Promise<Map<string, { name: string; status: string; deletedAt: string | null }>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const { data, error } = await supabase
+    .from('products')
+    .select('id, name, status, deleted_at')
+    .in('id', unique);
+  if (error) throw new Error(error.message);
+  return new Map(
+    (data ?? []).map((row) => [
+      row.id as string,
+      { name: row.name as string, status: row.status as string, deletedAt: (row.deleted_at as string | null) ?? null },
+    ])
+  );
+}
+
 export async function getProduct(id: string): Promise<Product | undefined> {
   const { data, error } = await supabase
     .from('products')
