@@ -191,6 +191,8 @@ export interface PartialPaymentsSummary {
 
 export interface OrderStats {
   partialPayments?: PartialPaymentsSummary;
+  /** Orders created since midnight Philippine time (any status) — the portal's Orders nav badge. */
+  createdToday?: number;
   byStatus: Record<string, number>;
   // Absent until the order_stats aging migration is applied to the database.
   agingByStatus?: Record<string, StatusAging>;
