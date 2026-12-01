@@ -1,7 +1,7 @@
 import { Router } from 'express';
 
 import { getProduct, listProducts } from '../data/productStore.js';
-import { getSettings } from '../data/settingsStore.js';
+import { getSettingsCached } from '../data/settingsStore.js';
 import { isShopVisible, toShopProduct, type ShopSettings } from '../types/shop.js';
 import { toMessengerUrl } from '../utils/messengerUrl.js';
 import { toShopPaymentMethods } from '../utils/paymongo.js';
@@ -32,7 +32,7 @@ router.get('/products', async (req, res, next) => {
       sortBy: parseSortBy(req.query.sortBy, SHOP_SORT_KEYS, 'name'),
       sortDir: req.query.sortDir === undefined ? 'asc' : parseSortDir(req.query.sortDir),
     });
-    const { convenienceFeePercent } = await getSettings();
+    const { convenienceFeePercent } = await getSettingsCached();
     res.json({ ...result, items: result.items.map((product) => toShopProduct(product, convenienceFeePercent)) });
   } catch (err) {
     next(err);
@@ -46,7 +46,7 @@ router.get('/products/:id', async (req, res, next) => {
       res.status(404).json({ error: 'Product not found' });
       return;
     }
-    const { convenienceFeePercent } = await getSettings();
+    const { convenienceFeePercent } = await getSettingsCached();
     res.json(toShopProduct(product, convenienceFeePercent));
   } catch (err) {
     next(err);
@@ -71,7 +71,7 @@ router.get('/categories', async (_req, res, next) => {
 
 router.get('/settings', async (_req, res, next) => {
   try {
-    const { messengerUrl, convenienceFeePercent } = await getSettings();
+    const { messengerUrl, convenienceFeePercent } = await getSettingsCached();
     // Also converted on read, for links saved before conversion existed.
     const settings: ShopSettings = { messengerUrl: toMessengerUrl(messengerUrl), convenienceFeePercent };
     res.json(settings);
@@ -84,7 +84,7 @@ router.get('/settings', async (_req, res, next) => {
 // portal Settings -> Online shop, so adding Maya is a settings change.
 router.get('/payment-methods', async (_req, res, next) => {
   try {
-    const { shopPaymentMethods } = await getSettings();
+    const { shopPaymentMethods } = await getSettingsCached();
     res.json(toShopPaymentMethods(shopPaymentMethods));
   } catch (err) {
     next(err);
@@ -94,7 +94,7 @@ router.get('/payment-methods', async (_req, res, next) => {
 // Checkout's shipping data: fee per island group + every province and its group.
 router.get('/shipping', async (_req, res, next) => {
   try {
-    const { shippingRates } = await getSettings();
+    const { shippingRates } = await getSettingsCached();
     res.json({ rates: shippingRates, provinces: PROVINCES });
   } catch (err) {
     next(err);

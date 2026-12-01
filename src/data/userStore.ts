@@ -115,6 +115,15 @@ export async function listUserOptions(includeInactive = false, role?: Role): Pro
   }));
 }
 
+/** Which of these user ids exist — one query for validations that check several ids at once. */
+export async function findExistingUserIds(ids: string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Set();
+  const { data, error } = await supabase.from('users').select('id').in('id', unique);
+  if (error) throw new Error(error.message);
+  return new Set((data ?? []).map((row) => row.id as string));
+}
+
 export async function getUser(id: string): Promise<User | undefined> {
   const { data, error } = await supabase
     .from('users')

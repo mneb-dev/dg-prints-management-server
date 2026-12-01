@@ -63,6 +63,11 @@ interface OrderRow {
   arranged_at: string | null;
   or_request: OrRequestRow | OrRequestRow[] | null;
   items: OrderItemRow[];
+  // list_orders (the RPC) returns the actors' names flattened instead of the joined user objects
+  // ORDER_SELECT embeds; mapRowToOrder reads whichever is present.
+  created_by_name?: string | null;
+  status_updated_by_name?: string | null;
+  layout_by_name?: string | null;
 }
 
 interface OrRequestRow {
@@ -99,9 +104,9 @@ const ORDER_SELECT = `
   layout_by_user:users!orders_layout_by_fkey ( first_name, last_name )
 `;
 
-function actorName(value: ActorRow | ActorRow[] | null | undefined): string {
+function actorName(value: ActorRow | ActorRow[] | null | undefined, flatName?: string | null): string {
   const row = Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
-  return row ? `${row.first_name} ${row.last_name}`.trim() : '';
+  return row ? `${row.first_name} ${row.last_name}`.trim() : (flatName ?? '').trim();
 }
 
 function mapOrRequestRow(value: OrRequestRow | OrRequestRow[] | null | undefined): OrRequest | null {
@@ -173,13 +178,13 @@ function mapRowToOrder(row: OrderRow): Order {
     additionalFees: Number(row.additional_fees),
     layoutFee: Number(row.layout_fee),
     layoutBy: row.layout_by,
-    layoutByName: actorName(row.layout_by_user),
+    layoutByName: actorName(row.layout_by_user, row.layout_by_name),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdBy: row.created_by,
-    createdByName: actorName(row.created_by_user),
+    createdByName: actorName(row.created_by_user, row.created_by_name),
     statusUpdatedBy: row.status_updated_by,
-    statusUpdatedByName: actorName(row.status_updated_by_user),
+    statusUpdatedByName: actorName(row.status_updated_by_user, row.status_updated_by_name),
     statusUpdatedAt: row.status_updated_at,
     shippingAddress: row.shipping_address as ShippingAddress | null,
     payment: {
@@ -399,12 +404,21 @@ interface OrderStatsRow {
   byChannel: Record<string, number>;
   outstandingBalance: number | string;
   totalOrders: number | string;
+  /** Added by 20261202091000_order_stats_partial_payments.sql; absent on an older database. */
+  partialPayments?: {
+    count: number | string;
+    balance: number | string;
+    oldestAt: string | null;
+    over7d: number | string;
+  };
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Partially paid orders for the Orders page follow-up banner. Same unfiltered row set order_stats()
 // counts (so `count` matches byPaymentStatus.partially_paid and the paymentStatus list filter).
+// Fallback only: order_stats() computes this itself once 20261202091000 is applied — remove this
+// function after that migration is on every environment.
 async function getPartialPaymentsSummary(): Promise<PartialPaymentsSummary> {
   const { data, error } = await supabase
     .from('orders')
@@ -444,13 +458,21 @@ async function countOrdersCreatedToday(): Promise<number> {
 }
 
 export async function getOrderStats(): Promise<OrderStats> {
-  const [{ data, error }, partialPayments, createdToday] = await Promise.all([
+  const [{ data, error }, createdToday] = await Promise.all([
     supabase.rpc('order_stats'),
-    getPartialPaymentsSummary(),
     countOrdersCreatedToday(),
   ]);
   if (error) throw new Error(error.message);
   const row = data as unknown as OrderStatsRow;
+  // Read from the same order_stats() scan when the database has it; otherwise a second query.
+  const partialPayments: PartialPaymentsSummary = row.partialPayments
+    ? {
+        count: Number(row.partialPayments.count ?? 0),
+        balance: Number(row.partialPayments.balance ?? 0),
+        oldestAt: row.partialPayments.oldestAt ?? null,
+        over7d: Number(row.partialPayments.over7d ?? 0),
+      }
+    : await getPartialPaymentsSummary();
   return {
     partialPayments,
     createdToday,
@@ -539,12 +561,15 @@ export async function createOrder(input: OrderInput, actorId: string | null): Pr
   return created;
 }
 
+/** `loaded` is the order as the caller already read it (PUT /orders/:id loads it for the paid-online
+ * check), so it isn't fetched a second time. */
 export async function updateOrder(
   id: string,
   input: OrderUpdateInput,
-  actorId: string
+  actorId: string,
+  loaded?: Order
 ): Promise<Order | undefined> {
-  const existing = await getOrder(id);
+  const existing = loaded ?? (await getOrder(id));
   if (!existing) return undefined;
 
   const statusChanged = input.status !== undefined && input.status !== existing.status;
@@ -632,6 +657,66 @@ export async function setOrderArranged(
   if ((data?.length ?? 0) === 0) return undefined;
 
   return getOrder(orderId);
+}
+
+/** Marks several orders arranged in one update (the SPX bookings import). Only orders not already
+ * arranged are touched, so an existing arranged_at is never overwritten. */
+export async function markOrdersArranged(orderIds: string[]): Promise<void> {
+  if (orderIds.length === 0) return;
+  const { error } = await supabase
+    .from('orders')
+    .update({ arranged_at: new Date().toISOString() })
+    .in('id', orderIds)
+    .is('arranged_at', null);
+  if (error) throw new Error(error.message);
+}
+
+export interface SalesPoint {
+  id: string;
+  createdAt: string;
+  createdBy: string | null;
+  status: string;
+  total: number;
+  payment: { status: string; balance: number };
+}
+
+// PostgREST returns at most 1,000 rows per request by default, so larger ranges are read in pages.
+const SALES_POINTS_PAGE = 1000;
+
+/** Just the fields the dashboard sales chart sums, for every order created in the window —
+ * instead of paging full orders (items, options, pricing) through list_orders. */
+export async function listSalesPoints(params: {
+  dateFrom: string;
+  dateTo: string;
+  createdBy?: string;
+}): Promise<SalesPoint[]> {
+  const points: SalesPoint[] = [];
+  for (let from = 0; ; from += SALES_POINTS_PAGE) {
+    let query = supabase
+      .from('orders')
+      .select('id, created_at, created_by, status, total, payment_status, payment_balance')
+      .gte('created_at', params.dateFrom)
+      .lte('created_at', params.dateTo)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, from + SALES_POINTS_PAGE - 1);
+    if (params.createdBy) query = query.eq('created_by', params.createdBy);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    const rows = data ?? [];
+    for (const row of rows) {
+      points.push({
+        id: row.id as string,
+        createdAt: row.created_at as string,
+        createdBy: (row.created_by as string | null) ?? null,
+        status: row.status as string,
+        total: Number(row.total),
+        payment: { status: row.payment_status as string, balance: Number(row.payment_balance) },
+      });
+    }
+    if (rows.length < SALES_POINTS_PAGE) break;
+  }
+  return points;
 }
 
 /** id / arranged state of the orders with these order numbers (for the SPX bookings import). */
