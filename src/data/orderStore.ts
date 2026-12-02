@@ -12,6 +12,7 @@ import type {
   OrderItemPricing,
   OrderStats,
   PartialPaymentsSummary,
+  PartialToPackSummary,
   OrderUpdateInput,
   OrRequest,
   OrRequestInput,
@@ -439,6 +440,35 @@ async function getPartialPaymentsSummary(): Promise<PartialPaymentsSummary> {
   return { count: rows.length, balance: Math.round(balance * 100) / 100, oldestAt, over7d };
 }
 
+/** The "To Pack" status key — found by its label, since keys can be renamed; 'pack' as seeded.
+ * Same rule as the portal's toPackStatus() (spx-export.ts). */
+async function resolveToPackStatusKey(): Promise<string> {
+  const { data, error } = await supabase.from('order_statuses').select('name, label');
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as { name: string; label: string }[];
+  return rows.find((row) => row.label.trim().toLowerCase() === 'to pack')?.name ?? 'pack';
+}
+
+// Partially paid orders already in "To Pack": ready to ship but the customer still owes a balance.
+// They also can't go out through Export to SPX (paid orders only), so the banner calls them out.
+async function getPartialToPackSummary(): Promise<PartialToPackSummary> {
+  const statusKey = await resolveToPackStatusKey();
+  const { data, error } = await supabase
+    .from('orders')
+    .select('payment_balance, created_at')
+    .eq('payment_status', 'partially_paid')
+    .eq('status', statusKey);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as { payment_balance: number | string; created_at: string }[];
+  let balance = 0;
+  let oldestAt: string | null = null;
+  for (const row of rows) {
+    balance += Number(row.payment_balance ?? 0);
+    if (!oldestAt || row.created_at < oldestAt) oldestAt = row.created_at;
+  }
+  return { count: rows.length, balance: Math.round(balance * 100) / 100, oldestAt, statusKey };
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Philippine time is UTC+8 all year (no DST).
 const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -459,9 +489,10 @@ async function countOrdersCreatedToday(): Promise<number> {
 }
 
 export async function getOrderStats(): Promise<OrderStats> {
-  const [{ data, error }, createdToday] = await Promise.all([
+  const [{ data, error }, createdToday, toPack] = await Promise.all([
     supabase.rpc('order_stats'),
     countOrdersCreatedToday(),
+    getPartialToPackSummary(),
   ]);
   if (error) throw new Error(error.message);
   const row = data as unknown as OrderStatsRow;
@@ -475,7 +506,7 @@ export async function getOrderStats(): Promise<OrderStats> {
       }
     : await getPartialPaymentsSummary();
   return {
-    partialPayments,
+    partialPayments: { ...partialPayments, toPack },
     createdToday,
     byStatus: row.byStatus ?? {},
     // Left undefined (so it's dropped from the JSON) when the database's order_stats() predates
