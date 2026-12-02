@@ -4,6 +4,7 @@ import { supabase } from '../config/supabaseClient.js';
 import { normalizePhone } from '../utils/phPhone.js';
 import type {
   CustomerRanking,
+  NeedsAttentionOrder,
   Order,
   OrderInput,
   OrderItem,
@@ -493,6 +494,45 @@ export async function getOrderStats(): Promise<OrderStats> {
     outstandingBalance: Number(row.outstandingBalance ?? 0),
     totalOrders: Number(row.totalOrders ?? 0),
   };
+}
+
+// Statuses that never appear in the "Needs attention" list: closed orders (terminal + released)
+// and curing, which is a planned wait. Same exclusions as the dashboard tiles' late chips.
+const NEEDS_ATTENTION_EXCLUDED_STATUSES = ['cancelled', 'refunded', 'returned', 'released', 'curing'];
+// Matches order_stats()' `over3d` bucket: an order waiting this long in its stage is late.
+const LATE_AFTER_MS = 3 * DAY_MS;
+
+/**
+ * The active orders that have waited longest (3+ days) in their current stage, oldest first.
+ * Active orders are a small set, so they're sorted here — PostgREST can't order by
+ * coalesce(status_updated_at, created_at).
+ */
+export async function listNeedsAttention(limit = 8): Promise<NeedsAttentionOrder[]> {
+  const { data, error } = await supabase
+    .from('orders')
+    .select('id, order_number, customer_name, status, status_updated_at, created_at')
+    .not('status', 'in', `(${NEEDS_ATTENTION_EXCLUDED_STATUSES.join(',')})`);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as {
+    id: string;
+    order_number: string;
+    customer_name: string;
+    status: string;
+    status_updated_at: string | null;
+    created_at: string;
+  }[];
+  const cutoff = Date.now() - LATE_AFTER_MS;
+  return rows
+    .map((row) => ({
+      id: row.id,
+      orderNumber: row.order_number,
+      customerName: row.customer_name,
+      status: row.status,
+      waitingSince: row.status_updated_at ?? row.created_at,
+    }))
+    .filter((row) => new Date(row.waitingSince).getTime() < cutoff)
+    .sort((a, b) => new Date(a.waitingSince).getTime() - new Date(b.waitingSince).getTime())
+    .slice(0, limit);
 }
 
 export async function getOrder(id: string): Promise<Order | undefined> {

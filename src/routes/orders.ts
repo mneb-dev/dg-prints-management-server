@@ -6,6 +6,7 @@ import {
   findOrdersByNumber,
   getOrder,
   getOrderStats,
+  listNeedsAttention,
   listOrders,
   listSalesPoints,
   listTopCustomers,
@@ -340,21 +341,34 @@ router.get('/stats', async (req, res, next) => {
   }
 });
 
+// Registered before '/:id' so "needs-attention" isn't matched as an order id. The dashboard's
+// "Needs attention" list: active orders waiting 3+ days in their stage, oldest first.
+router.get('/needs-attention', async (req, res, next) => {
+  try {
+    const items = await listNeedsAttention();
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Registered before '/:id' so "dashboard-summary" isn't matched as an order id. Bundles the
-// three queries the Dashboard's manual refresh fires together (stats, last-100-orders ranking
-// sample, top customers) into one request instead of three.
+// queries the Dashboard's manual refresh fires together (stats, last-100-orders ranking sample,
+// top customers, needs-attention list) into one request.
 router.get('/dashboard-summary', async (req, res, next) => {
   try {
-    const [stats, recent, customers] = await Promise.all([
+    const [stats, recent, customers, needsAttention] = await Promise.all([
       getOrderStats(),
       listOrders({ page: 1, pageSize: 100, sortBy: 'created_at', sortDir: 'desc' }),
       listTopCustomers(CUSTOMER_RANKING_WINDOW_DAYS),
+      listNeedsAttention(),
     ]);
     res.json({
       stats,
       recentOrders: recent.items,
       customers,
       windowDays: CUSTOMER_RANKING_WINDOW_DAYS,
+      needsAttention,
     });
   } catch (err) {
     next(err);
