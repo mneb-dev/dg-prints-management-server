@@ -189,6 +189,16 @@ export interface PartialPaymentsSummary {
   over7d: number;
 }
 
+// One active order that has waited 3+ days in its current stage — the dashboard's
+// "Needs attention" list. `waitingSince` = status_updated_at, or created_at when unset.
+export interface NeedsAttentionOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  status: string;
+  waitingSince: string;
+}
+
 export interface OrderStats {
   partialPayments?: PartialPaymentsSummary;
   /** Orders created since midnight Philippine time (any status) — the portal's Orders nav badge. */
