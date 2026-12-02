@@ -187,6 +187,16 @@ export interface PartialPaymentsSummary {
   balance: number;
   oldestAt: string | null;
   over7d: number;
+  /** The subset already in "To Pack" — ready to ship while a balance is still owed. */
+  toPack?: PartialToPackSummary;
+}
+
+export interface PartialToPackSummary {
+  count: number;
+  balance: number;
+  oldestAt: string | null;
+  /** The "To Pack" status key (found by label; 'pack' as seeded) — the portal filters by it. */
+  statusKey: string;
 }
 
 // One active order that has waited 3+ days in its current stage — the dashboard's
