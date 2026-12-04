@@ -120,6 +120,49 @@ export interface Order {
   paidOnline: boolean;
 }
 
+export type OrderActivityAction =
+  | 'created'
+  | 'edited'
+  | 'arranged'
+  | 'unarranged'
+  | 'or_request'
+  | 'spx_import'
+  | 'commission_released'
+  | 'commission_unreleased'
+  | 'status_renamed';
+
+/**
+ * One changed value. `field` is a dotted path into the order (`payment.status`,
+ * `shippingAddress.parts.city`), or `item` for a line item, where `from`/`to` are the line's
+ * summary and `detail` lists what changed on that line (`item` = null side → added/removed).
+ */
+export interface OrderActivityChange {
+  field: string;
+  from: unknown;
+  to: unknown;
+  /** For `item` changes: the item's product name. */
+  label?: string;
+  detail?: { field: string; from: unknown; to: unknown }[];
+}
+
+/** One stored entry in orders.activity_log. `by` is a user id (null = online shop / system). */
+export interface OrderActivityEntry {
+  at: string;
+  by: string | null;
+  action: OrderActivityAction;
+  changes?: OrderActivityChange[];
+  note?: string;
+}
+
+/**
+ * GET /orders/:id/activity, newest first. Names are resolved live from users: `byName` for the
+ * actor, `users` for user ids that appear as change values (createdBy, layoutBy, statusUpdatedBy).
+ */
+export interface OrderActivity {
+  entries: (OrderActivityEntry & { byName: string })[];
+  users: Record<string, string>;
+}
+
 export type OrderItemInput = Partial<Omit<OrderItem, 'pricing'>> & {
   pricing?: Partial<OrderItemPricing>;
 };

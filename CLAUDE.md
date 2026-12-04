@@ -126,6 +126,15 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
 - **`list_orders`** (latest: `20261202092000_list_orders_dynamic.sql`) is plpgsql building its SQL per call
   (only the filters that are set, one real ORDER BY). Any change to its filters/sort/output must keep the old
   semantics; `supabase/checks/list_orders_equivalence.sql` compares it against the previous version on dev.
+- **Order activity log** (`orders.activity_log` jsonb, migration `20261204090000_add_order_activity_log.sql` —
+  apply before deploying): every change to an order is logged, with no separate table. `src/data/orderActivity.ts`:
+  `diffOrder` is a generic deep diff of the whole `Order` (plus per-line `diffItems` matched by item id), so new
+  fields are logged automatically. Only derived/joined fields are in its skip lists. `appendOrderActivity` calls the
+  `append_order_activity` RPC (atomic append, newest 200 kept) and is best-effort (logs, never throws). Hooked into
+  every order write: create (portal + shop + `complete_shop_checkout`, once), `updateOrder`, OR request,
+  arranged/unarranged, SPX import, commission release/unrelease, order-status rename cascade. Entries store user
+  ids only; `GET /orders/:id/activity` resolves names live. A new code path that writes `orders` must append an
+  entry too. Deleting an order deletes its log (the delete is only `console.info`'d).
 - **Settings cache**: `getSettingsCached()` (30 s, per server instance, cleared by `updateSettings`) is for the
   public shop's read-only routes only; anything that charges money (checkout) uses `getSettings()`.
 - IDs for new products/options/pricing entries are generated client-side in `productStore.ts` via

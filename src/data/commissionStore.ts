@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabaseClient.js';
+import { appendOrderActivity } from './orderActivity.js';
 
 export interface CommissionSummaryRow {
   layoutBy: string;
@@ -322,7 +323,9 @@ export async function releaseCommissionOrders(orderIds: string[], actorId: strin
     p_actor_id: actorId,
   });
   if (error) throw new Error(error.message);
-  return (data as unknown as string[]) ?? [];
+  const releasedIds = (data as unknown as string[]) ?? [];
+  await appendOrderActivity(releasedIds, { by: actorId, action: 'commission_released' });
+  return releasedIds;
 }
 
 /**
@@ -331,10 +334,12 @@ export async function releaseCommissionOrders(orderIds: string[], actorId: strin
  * shrink or delete the expense(s) those orders' commission was folded into at release time, so
  * the order and expense sides never drift apart.
  */
-export async function unreleaseCommissionOrders(orderIds: string[]): Promise<string[]> {
+export async function unreleaseCommissionOrders(orderIds: string[], actorId: string): Promise<string[]> {
   const { data, error } = await supabase.rpc('unrelease_commission_orders', {
     p_order_ids: orderIds,
   });
   if (error) throw new Error(error.message);
-  return (data as unknown as string[]) ?? [];
+  const unreleasedIds = (data as unknown as string[]) ?? [];
+  await appendOrderActivity(unreleasedIds, { by: actorId, action: 'commission_unreleased' });
+  return unreleasedIds;
 }

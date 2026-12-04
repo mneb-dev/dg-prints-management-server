@@ -161,7 +161,7 @@ router.put('/:id', requirePermission('manage_categories'), async (req, res, next
       icon: req.body?.icon,
       color: req.body?.color,
       enabled: req.body?.enabled,
-    });
+    }, req.user!.sub);
     if (!updated) {
       res.status(404).json({ error: `Order status not found: ${req.params.id}` });
       return;

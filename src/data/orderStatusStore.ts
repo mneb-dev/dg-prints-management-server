@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { supabase } from '../config/supabaseClient.js';
+import { appendOrderActivity } from './orderActivity.js';
 import type { OrderStatus, OrderStatusInput } from '../types/orderStatus.js';
 
 const ORDER_STATUS_SELECT =
@@ -115,7 +116,8 @@ export async function createOrderStatus(input: {
 
 export async function updateOrderStatus(
   id: string,
-  input: OrderStatusInput
+  input: OrderStatusInput,
+  actorId: string
 ): Promise<OrderStatus | undefined> {
   const existing = await getOrderStatus(id);
   if (!existing) return undefined;
@@ -153,11 +155,16 @@ export async function updateOrderStatus(
   // category cascade) — a rename racing a same-name order create has a narrow window to
   // leave that one order on the stale name.
   if (isRename && trimmedName !== undefined) {
-    const { error: ordersCascadeError } = await supabase
+    const { data: renamedOrders, error: ordersCascadeError } = await supabase
       .from('orders')
       .update({ status: trimmedName })
-      .eq('status', existing.name);
+      .eq('status', existing.name)
+      .select('id');
     if (ordersCascadeError) throw new Error(ordersCascadeError.message);
+    await appendOrderActivity(
+      (renamedOrders ?? []).map((row) => row.id as string),
+      { by: actorId, action: 'status_renamed', changes: [{ field: 'status', from: existing.name, to: trimmedName }] }
+    );
 
     const { data: affectedCategories, error: categoriesLookupError } = await supabase
       .from('categories')

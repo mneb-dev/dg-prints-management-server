@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { supabase } from '../config/supabaseClient.js';
 import { normalizePhone } from '../utils/phPhone.js';
+import { appendOrderActivity, diffOrder } from './orderActivity.js';
 import type {
   CustomerRanking,
   NeedsAttentionOrder,
@@ -626,6 +627,11 @@ export async function createOrder(input: OrderInput, actorId: string | null): Pr
   const order = buildOrder(input, actorId);
   const { error } = await supabase.rpc('upsert_order', { payload: toRpcPayload(order) });
   if (error) throw new Error(error.message);
+  await appendOrderActivity([order.id], {
+    by: actorId,
+    action: 'created',
+    ...(actorId ? {} : { note: order.channel || 'Online shop' }),
+  });
 
   const created = await getOrder(order.id);
   if (!created) throw new Error('Failed to load created order');
@@ -682,6 +688,9 @@ export async function updateOrder(
 
   const result = await getOrder(id);
   if (!result) throw new Error('Failed to load updated order');
+
+  const changes = diffOrder(existing, result);
+  if (changes.length > 0) await appendOrderActivity([id], { by: actorId, action: 'edited', changes });
   return result;
 }
 
@@ -690,7 +699,8 @@ export async function updateOrder(
 export async function saveOrRequest(
   orderId: string,
   input: OrRequestInput,
-  role?: string
+  role: string | undefined,
+  actorId: string
 ): Promise<Order | undefined> {
   const existing = await getOrder(orderId);
   if (!existing) return undefined;
@@ -710,36 +720,57 @@ export async function saveOrRequest(
   );
   if (error) throw new Error(error.message);
 
-  return getOrder(orderId);
+  const updated = await getOrder(orderId);
+  if (updated) {
+    const before = existing.orRequest;
+    const after = updated.orRequest;
+    const changes = (['name', 'address', 'tin', 'invoiceNumber'] as const)
+      .map((key) => ({ field: `orRequest.${key}`, from: before?.[key] ?? null, to: after?.[key] ?? null }))
+      .filter((change) => change.from !== change.to);
+    if (changes.length > 0) {
+      await appendOrderActivity([orderId], { by: actorId, action: 'or_request', changes });
+    }
+  }
+  return updated;
 }
 
 /** Marks/unmarks the order's shipment as arranged (booked in SPX). Independent of order status;
  * arranged_at records when it was marked and is cleared on unmark. */
 export async function setOrderArranged(
   orderId: string,
-  arranged: boolean
+  arranged: boolean,
+  actorId: string
 ): Promise<Order | undefined> {
-  const { data, error } = await supabase
+  // Only a real change is written (and logged); re-marking keeps the original arranged_at.
+  const query = supabase
     .from('orders')
     .update({ arranged_at: arranged ? new Date().toISOString() : null })
-    .eq('id', orderId)
-    .select('id');
+    .eq('id', orderId);
+  const { data, error } = await (arranged ? query.is('arranged_at', null) : query.not('arranged_at', 'is', null)).select(
+    'id'
+  );
   if (error) throw new Error(error.message);
-  if ((data?.length ?? 0) === 0) return undefined;
+  if ((data?.length ?? 0) > 0) {
+    await appendOrderActivity([orderId], { by: actorId, action: arranged ? 'arranged' : 'unarranged' });
+  }
 
+  // Nothing updated means the order was already in that state, or doesn't exist (→ undefined).
   return getOrder(orderId);
 }
 
 /** Marks several orders arranged in one update (the SPX bookings import). Only orders not already
  * arranged are touched, so an existing arranged_at is never overwritten. */
-export async function markOrdersArranged(orderIds: string[]): Promise<void> {
+export async function markOrdersArranged(orderIds: string[], actorId: string): Promise<void> {
   if (orderIds.length === 0) return;
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('orders')
     .update({ arranged_at: new Date().toISOString() })
     .in('id', orderIds)
-    .is('arranged_at', null);
+    .is('arranged_at', null)
+    .select('id');
   if (error) throw new Error(error.message);
+  const updatedIds = (data ?? []).map((row) => row.id as string);
+  await appendOrderActivity(updatedIds, { by: actorId, action: 'spx_import' });
 }
 
 export interface SalesPoint {
@@ -808,8 +839,25 @@ export async function findOrdersByNumber(
   }));
 }
 
-export async function deleteOrder(id: string): Promise<boolean> {
-  const { data, error } = await supabase.from('orders').delete().eq('id', id).select('id');
+/** The activity log lives on the order row, so it goes with it — the deletion itself is only
+ * recorded in the server logs. */
+export async function deleteOrder(id: string, actorId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('orders')
+    .delete()
+    .eq('id', id)
+    .select('id, order_number, customer_name, total');
   if (error) throw new Error(error.message);
-  return (data?.length ?? 0) > 0;
+  const deleted = data?.[0];
+  if (deleted) {
+    console.info('[order-activity] order deleted', {
+      orderId: deleted.id,
+      orderNumber: deleted.order_number,
+      customerName: deleted.customer_name,
+      total: Number(deleted.total),
+      by: actorId,
+      at: new Date().toISOString(),
+    });
+  }
+  return Boolean(deleted);
 }
