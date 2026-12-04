@@ -16,6 +16,7 @@ import {
   setOrderArranged,
   updateOrder,
 } from '../data/orderStore.js';
+import { getOrderActivity } from '../data/orderActivity.js';
 import type { Order } from '../types/order.js';
 import { getProductStatuses } from '../data/productStore.js';
 import { findExistingUserIds } from '../data/userStore.js';
@@ -429,8 +430,21 @@ router.post('/spx-bookings', requireRole('admin', 'superadmin'), requirePermissi
       results.push({ ...info, status: dryRun ? 'will_arrange' : 'arranged' });
     }
     // One update for every order to mark, instead of an update + reload per order.
-    if (!dryRun) await markOrdersArranged(toArrange);
+    if (!dryRun) await markOrdersArranged(toArrange, req.user!.sub);
     res.json({ dryRun, results });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/activity', async (req, res, next) => {
+  try {
+    const order = await getOrder(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: `Order not found: ${req.params.id}` });
+      return;
+    }
+    res.json(await getOrderActivity(order));
   } catch (err) {
     next(err);
   }
@@ -616,7 +630,7 @@ router.put('/:id/or-request', requirePermission('manage_orders'), async (req, re
       res.status(400).json({ error });
       return;
     }
-    const updated = await saveOrRequest(req.params.id, req.body, req.user!.role);
+    const updated = await saveOrRequest(req.params.id, req.body, req.user!.role, req.user!.sub);
     if (!updated) {
       res.status(404).json({ error: `Order not found: ${req.params.id}` });
       return;
@@ -634,7 +648,7 @@ router.put('/:id/arranged', requirePermission('manage_orders'), async (req, res,
       res.status(400).json({ error: '"arranged" must be a boolean' });
       return;
     }
-    const updated = await setOrderArranged(req.params.id, arranged);
+    const updated = await setOrderArranged(req.params.id, arranged, req.user!.sub);
     if (!updated) {
       res.status(404).json({ error: `Order not found: ${req.params.id}` });
       return;
@@ -647,7 +661,7 @@ router.put('/:id/arranged', requirePermission('manage_orders'), async (req, res,
 
 router.delete('/:id', requirePermission('manage_orders'), async (req, res, next) => {
   try {
-    const deleted = await deleteOrder(req.params.id);
+    const deleted = await deleteOrder(req.params.id, req.user!.sub);
     if (!deleted) {
       res.status(404).json({ error: `Order not found: ${req.params.id}` });
       return;

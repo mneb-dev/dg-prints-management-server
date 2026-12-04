@@ -205,7 +205,7 @@ router.post('/unrelease', requireRole('admin', 'superadmin'), async (req, res, n
       res.status(400).json({ error: `"orderIds" must be a non-empty array of strings (max ${MAX_ORDER_IDS})` });
       return;
     }
-    const unreleasedIds = await unreleaseCommissionOrders(orderIds);
+    const unreleasedIds = await unreleaseCommissionOrders(orderIds, req.user!.sub);
     res.json({ unreleasedIds });
   } catch (err) {
     next(err);

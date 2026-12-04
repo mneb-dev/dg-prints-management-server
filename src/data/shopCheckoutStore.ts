@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabaseClient.js';
+import { appendOrderActivity } from './orderActivity.js';
 import {
   paymentMethodLabel,
   retrieveCheckoutSession,
@@ -170,7 +171,14 @@ async function completeShopCheckout(
     p_amount: payment.amount,
   });
   if (error) throw new Error(error.message);
-  return data as string;
+  const orderId = data as string;
+  // Completion can run more than once (webhook + return-page poll); only the first logs "created".
+  await appendOrderActivity(
+    [orderId],
+    { by: null, action: 'created', note: `Online shop — paid via PayMongo (${payment.method})` },
+    { onlyIfEmpty: true }
+  );
+  return orderId;
 }
 
 /** Creates the paid order for a confirmed PayMongo payment; returns the order id, or null if unpaid. */
