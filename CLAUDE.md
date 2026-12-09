@@ -127,6 +127,9 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   uuid[])`. Only order-based figures (revenue, breakdowns, series revenue, outstanding) follow it; expenses stay
   shop-wide (the portal hides them while filtering). Migration `20261210090000_finance_summary_sold_by.sql` must be
   applied before deploying (it's backward compatible with the old server: the new arg defaults to null).
+  `&excludeSundays=1` → `p_exclude_sundays` drops Sunday orders, Sunday expenses and Sundays from the series
+  (portal shows it only while "Sold by" is set); migration `20261210100000_finance_summary_exclude_sundays.sql`
+  must be applied before deploying.
 - **`list_orders`** (latest: `20261202092000_list_orders_dynamic.sql`) is plpgsql building its SQL per call
   (only the filters that are set, one real ORDER BY). Any change to its filters/sort/output must keep the old
   semantics; `supabase/checks/list_orders_equivalence.sql` compares it against the previous version on dev.
