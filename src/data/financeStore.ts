@@ -40,10 +40,17 @@ function toNumberMap(obj: Record<string, number | string>): Record<string, numbe
   return Object.fromEntries(Object.entries(obj).map(([key, value]) => [key, Number(value)]));
 }
 
-export async function getFinanceSummary(dateFrom: string, dateTo: string): Promise<FinanceSummary> {
+/** `createdBy` = optional "Sold by" filter (user ids); empty/omitted = everyone. Only order-based
+ * figures follow it — expenses stay shop-wide. */
+export async function getFinanceSummary(
+  dateFrom: string,
+  dateTo: string,
+  createdBy?: string[],
+): Promise<FinanceSummary> {
   const { data, error } = await supabase.rpc('finance_summary', {
     p_date_from: dateFrom,
     p_date_to: dateTo,
+    p_created_by: createdBy?.length ? createdBy : null,
   });
   if (error) throw new Error(error.message);
   const row = data as unknown as FinanceSummaryRow;
