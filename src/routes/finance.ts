@@ -52,7 +52,8 @@ router.get('/summary', async (req, res, next) => {
       res.status(400).json({ error: `"soldBy" cannot list more than ${MAX_SOLD_BY} users` });
       return;
     }
-    const summary = await getFinanceSummary(dateFrom, dateTo, soldBy);
+    const excludeSundays = ['1', 'true'].includes(queryString(req.query.excludeSundays).toLowerCase());
+    const summary = await getFinanceSummary(dateFrom, dateTo, soldBy, excludeSundays);
     res.json(summary);
   } catch (err) {
     next(err);

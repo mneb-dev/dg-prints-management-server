@@ -41,16 +41,19 @@ function toNumberMap(obj: Record<string, number | string>): Record<string, numbe
 }
 
 /** `createdBy` = optional "Sold by" filter (user ids); empty/omitted = everyone. Only order-based
- * figures follow it — expenses stay shop-wide. */
+ * figures follow it — expenses stay shop-wide. `excludeSundays` leaves out Sunday orders, Sunday
+ * expenses and Sundays in the daily series. */
 export async function getFinanceSummary(
   dateFrom: string,
   dateTo: string,
   createdBy?: string[],
+  excludeSundays = false,
 ): Promise<FinanceSummary> {
   const { data, error } = await supabase.rpc('finance_summary', {
     p_date_from: dateFrom,
     p_date_to: dateTo,
     p_created_by: createdBy?.length ? createdBy : null,
+    p_exclude_sundays: excludeSundays,
   });
   if (error) throw new Error(error.message);
   const row = data as unknown as FinanceSummaryRow;
