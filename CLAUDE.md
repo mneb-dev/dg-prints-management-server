@@ -123,6 +123,10 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
 - **Dashboard sales data**: `GET /orders/sales-points?dateFrom&dateTo[&createdBy]` (`listSalesPoints`) returns
   only `id, createdAt, createdBy, status, total, payment.{status,balance}` per order — the portal's sales chart
   uses it instead of paging full orders through `list_orders`.
+- **Finance "Sold by" filter**: `GET /finance/summary?dateFrom&dateTo[&soldBy=id,id]` → `finance_summary(…, p_created_by
+  uuid[])`. Only order-based figures (revenue, breakdowns, series revenue, outstanding) follow it; expenses stay
+  shop-wide (the portal hides them while filtering). Migration `20261210090000_finance_summary_sold_by.sql` must be
+  applied before deploying (it's backward compatible with the old server: the new arg defaults to null).
 - **`list_orders`** (latest: `20261202092000_list_orders_dynamic.sql`) is plpgsql building its SQL per call
   (only the filters that are set, one real ORDER BY). Any change to its filters/sort/output must keep the old
   semantics; `supabase/checks/list_orders_equivalence.sql` compares it against the previous version on dev.

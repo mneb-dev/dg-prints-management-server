@@ -11,6 +11,8 @@ router.use(requireAuth, requireRole('admin', 'superadmin'));
 // Caps generate_series() row count / response size for the trend chart.
 const MAX_RANGE_DAYS = 366;
 const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SOLD_BY = 50;
 
 function parseDateOnly(value: string): string | null {
   return DATE_ONLY_REGEX.test(value) ? value : null;
@@ -33,7 +35,24 @@ router.get('/summary', async (req, res, next) => {
       res.status(400).json({ error: `Date range cannot exceed ${MAX_RANGE_DAYS} days` });
       return;
     }
-    const summary = await getFinanceSummary(dateFrom, dateTo);
+    // Optional "Sold by" filter: comma-separated user ids (orders.created_by).
+    const soldBy = [
+      ...new Set(
+        queryString(req.query.soldBy)
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (soldBy.some((id) => !UUID_REGEX.test(id))) {
+      res.status(400).json({ error: '"soldBy" must be a comma-separated list of user ids' });
+      return;
+    }
+    if (soldBy.length > MAX_SOLD_BY) {
+      res.status(400).json({ error: `"soldBy" cannot list more than ${MAX_SOLD_BY} users` });
+      return;
+    }
+    const summary = await getFinanceSummary(dateFrom, dateTo, soldBy);
     res.json(summary);
   } catch (err) {
     next(err);
