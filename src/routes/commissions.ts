@@ -3,12 +3,16 @@ import { Router } from 'express';
 
 import {
   getCommissionSummary,
+  getDailyBonusHistory,
+  getDailyBonusSummary,
   getMonthlyIncentiveHistory,
   getMonthlyIncentiveSummary,
   listCommissionOrders,
   releaseCommissionOrders,
+  releaseDailyBonus,
   releaseMonthlyIncentive,
   unreleaseCommissionOrders,
+  unreleaseDailyBonus,
   unreleaseMonthlyIncentive,
 } from '../data/commissionStore.js';
 import { requireAuth, requirePermission, requireRole } from '../middleware/auth.js';
@@ -178,6 +182,55 @@ router.post('/monthly-incentive-summary/unrelease', requireRole('admin', 'supera
     const range = parseAndValidateBodyDateRange(req, res);
     if (!range) return;
     const result = await unreleaseMonthlyIncentive(range.dateFrom, range.dateTo);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Daily sales bonus (from 2027-01-01): one calendar month per call. Same visibility as the
+// monthly summary -- staff see the team totals, days and their own share, never perStaff.
+router.get('/daily-bonus-summary', async (req, res, next) => {
+  try {
+    const range = parseAndValidateDateRange(req, res);
+    if (!range) return;
+    const summary = await getDailyBonusSummary(range.dateFrom, range.dateTo, req.user!.sub);
+    res.json(req.user!.role === 'staff' ? { ...summary, perStaff: [] } : summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/daily-bonus-summary/history', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const year = Number(queryString(req.query.year));
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+      res.status(400).json({ error: '"year" must be an integer between 2000 and 2100' });
+      return;
+    }
+    const rows = await getDailyBonusHistory(year);
+    res.json({ rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/daily-bonus-summary/release', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const range = parseAndValidateBodyDateRange(req, res);
+    if (!range) return;
+    const result = await releaseDailyBonus(range.dateFrom, range.dateTo, req.user!.sub);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/daily-bonus-summary/unrelease', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const range = parseAndValidateBodyDateRange(req, res);
+    if (!range) return;
+    const result = await unreleaseDailyBonus(range.dateFrom, range.dateTo);
     res.json(result);
   } catch (err) {
     next(err);

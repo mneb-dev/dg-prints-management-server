@@ -8,6 +8,7 @@ import { errorHandler, notFound } from './middleware/errorHandler.js';
 import authRouter from './routes/auth.js';
 import categoriesRouter from './routes/categories.js';
 import commissionsRouter from './routes/commissions.js';
+import dailyBonusTiersRouter from './routes/dailyBonusTiers.js';
 import expensesRouter from './routes/expenses.js';
 import financeRouter from './routes/finance.js';
 import healthRouter from './routes/health.js';
@@ -67,6 +68,7 @@ export function createApp() {
   app.use('/api/finance', financeRouter);
   app.use('/api/commissions', commissionsRouter);
   app.use('/api/incentive-tiers', incentiveTiersRouter);
+  app.use('/api/daily-bonus-tiers', dailyBonusTiersRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/payment-methods', paymentMethodsRouter);
   app.use('/api/order-channels', orderChannelsRouter);

@@ -130,6 +130,17 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   `&excludeSundays=1` → `p_exclude_sundays` drops Sunday orders, Sunday expenses and Sundays from the series
   (portal shows it only while "Sold by" is set); migration `20261210100000_finance_summary_exclude_sundays.sql`
   must be applied before deploying.
+- **Daily sales bonus** (live now, every day counts — no start date; replaces the monthly Sales-target bonus, which
+  ends at `monthly_incentive_end_date()` = 2027-01-01): tiers in `daily_bonus_tiers` (`/api/daily-bonus-tiers`, same rules as `/api/incentive-tiers`).
+  Each Manila day (`created_at at time zone 'Asia/Manila'`), eligible staff sales (same rule as the monthly bonus) pick the
+  highest tier reached; every staff member with an eligible sale that day earns that full amount (no split).
+  `daily_bonus_summary` (month: `days` with `pool` = amount each, `sellers`, `payout`; `today` + tier progress;
+  month `pool` = total paid out; `perStaff` with `daysEarned`; `percentageShare` = share of the month's payout) and
+  `release_daily_bonus`/`unrelease_daily_bonus`/`daily_bonus_history` mirror the monthly functions; routes under
+  `/api/commissions/daily-bonus-summary`. Release snapshots `days` and creates one expense per staff member (marker
+  `expenses.daily_bonus_release_id`, auto-source `daily_bonus_release`, locked like the others). From that end date
+  `monthly_incentive_summary` reports a ₱0 pool, `release_monthly_incentive` refuses, and its history stops at 2026-12.
+  Migration `20261215090000_add_daily_sales_bonus.sql` must be applied before deploying (`getExpense`/list select the new column).
 - **`list_orders`** (latest: `20261202092000_list_orders_dynamic.sql`) is plpgsql building its SQL per call
   (only the filters that are set, one real ORDER BY). Any change to its filters/sort/output must keep the old
   semantics; `supabase/checks/list_orders_equivalence.sql` compares it against the previous version on dev.
