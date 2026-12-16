@@ -19,6 +19,7 @@ import orderStatusesRouter from './routes/order-statuses.js';
 import ordersRouter from './routes/orders.js';
 import paymentMethodsRouter from './routes/payment-methods.js';
 import paymongoWebhookRouter from './routes/paymongoWebhook.js';
+import payrollRouter from './routes/payroll.js';
 import productImagesRouter from './routes/productImages.js';
 import productsRouter from './routes/products.js';
 import settingsRouter from './routes/settings.js';
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/commissions', commissionsRouter);
   app.use('/api/incentive-tiers', incentiveTiersRouter);
   app.use('/api/daily-bonus-tiers', dailyBonusTiersRouter);
+  app.use('/api/payroll', payrollRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/payment-methods', paymentMethodsRouter);
   app.use('/api/order-channels', orderChannelsRouter);
