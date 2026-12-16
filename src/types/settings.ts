@@ -37,12 +37,21 @@ export interface AppSettings {
    *  Separate from the payment_methods catalog staff use on orders. */
   shopPaymentMethods: string[];
   spxExportDefaults: SpxExportDefaults;
+  /** An order counts toward the daily sales bonus only if it's fully paid within this many days of
+   * being created (0 = the same day). */
+  dailyBonusPaymentDays: number;
   updatedAt: string;
 }
 
 export type AppSettingsInput = Partial<
   Pick<
     AppSettings,
-    'shippingFee' | 'shippingRates' | 'messengerUrl' | 'convenienceFeePercent' | 'shopPaymentMethods' | 'spxExportDefaults'
+    | 'shippingFee'
+    | 'shippingRates'
+    | 'messengerUrl'
+    | 'convenienceFeePercent'
+    | 'shopPaymentMethods'
+    | 'spxExportDefaults'
+    | 'dailyBonusPaymentDays'
   >
 >;

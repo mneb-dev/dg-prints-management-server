@@ -45,6 +45,7 @@ function validateMessengerUrl(value: unknown): string | null {
 }
 
 export const MAX_CONVENIENCE_FEE_PERCENT = 20;
+const MAX_DAILY_BONUS_PAYMENT_DAYS = 365;
 
 function validateConvenienceFeePercent(value: unknown): string | null {
   const valid =
@@ -140,12 +141,22 @@ router.put('/', requireSuperadminOrPermission('manage_settings'), async (req, re
       const { weightKg, lengthCm, widthCm, heightCm, itemType } = req.body.spxExportDefaults as SpxExportDefaults;
       input.spxExportDefaults = { weightKg, lengthCm, widthCm, heightCm, itemType };
     }
+    if (req.body?.dailyBonusPaymentDays !== undefined) {
+      const days: unknown = req.body.dailyBonusPaymentDays;
+      if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > MAX_DAILY_BONUS_PAYMENT_DAYS) {
+        res.status(400).json({
+          error: `"dailyBonusPaymentDays" must be a whole number from 0 to ${MAX_DAILY_BONUS_PAYMENT_DAYS}`,
+        });
+        return;
+      }
+      input.dailyBonusPaymentDays = days;
+    }
     if (Object.keys(input).length === 0) {
       res
         .status(400)
         .json({
           error:
-            'Provide "shippingFee", "shippingRates", "messengerUrl", "convenienceFeePercent", "shopPaymentMethods" and/or "spxExportDefaults"',
+            'Provide "shippingFee", "shippingRates", "messengerUrl", "convenienceFeePercent", "shopPaymentMethods", "spxExportDefaults" and/or "dailyBonusPaymentDays"',
         });
       return;
     }

@@ -136,6 +136,11 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   highest tier reached; every staff member with an eligible sale that day earns that full amount (no split),
   except on days payroll marks them absent (`daily_bonus_absences`, drafts included; half days still earn). An absent
   person's sales still count toward the team's target (`absentSellers` per day).
+  An order counts only if fully paid within `app_settings.daily_bonus_payment_days` days of creation (default 7, Settings →
+  Daily sales bonus). `orders.fully_paid_at` is set by a trigger (null on a paid order = unknown, counts). Paid in time but after
+  that day's payroll was approved → `payroll_late_bonus` adds it to the next payroll (`lateBonus`/`lateBonusDays`); only late
+  payments do this, never tier changes. Migration `20261217120000_daily_bonus_payment_limit.sql`, last of the four, before
+  deploying (`getSettings` selects the column).
   `daily_bonus_summary` (month: `days` with `pool` = amount each, `sellers`, `payout`; `today` + tier progress;
   month `pool` = total paid out; `perStaff` with `daysEarned`; `percentageShare` = share of the month's payout) and
   `release_daily_bonus`/`unrelease_daily_bonus`/`daily_bonus_history` mirror the monthly functions; routes under
