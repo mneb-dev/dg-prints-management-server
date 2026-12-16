@@ -73,6 +73,8 @@ export interface CommissionOrderRow {
   releasedAt: string | null;
   releasedBy: string | null;
   releasedByName: string | null;
+  /** Paid through an approved payroll: can't be undone on the Incentives page. */
+  paidInPayroll: boolean;
 }
 
 interface CommissionOrderRawRow {
@@ -89,6 +91,7 @@ interface CommissionOrderRawRow {
   releasedAt: string | null;
   releasedBy: string | null;
   releasedByName: string | null;
+  paidInPayroll: boolean;
 }
 
 export async function listCommissionOrders(
@@ -117,6 +120,7 @@ export async function listCommissionOrders(
     releasedAt: row.releasedAt,
     releasedBy: row.releasedBy,
     releasedByName: row.releasedByName,
+    paidInPayroll: Boolean(row.paidInPayroll),
   }));
 }
 
@@ -303,6 +307,190 @@ export async function getMonthlyIncentiveHistory(year: number): Promise<MonthlyI
     periodMonth: row.periodMonth,
     totalStaffSales: Number(row.totalStaffSales ?? 0),
     pool: Number(row.pool ?? 0),
+    releasedAt: row.releasedAt ?? null,
+    releasedBy: row.releasedBy ?? null,
+    releasedByName: row.releasedByName ?? null,
+    isCurrentMonth: Boolean(row.isCurrentMonth),
+  }));
+}
+
+// --- Daily sales bonus (from 2027-01-01; see 20261215090000_add_daily_sales_bonus.sql) ---------
+
+export interface DailyBonusDay {
+  date: string;
+  totalStaffSales: number;
+  /** The tier amount each seller earns that day (0 = no tier reached). */
+  pool: number;
+  /** Staff with an eligible sale that day who weren't absent -- each earns the full `pool` (no split). */
+  sellers: number;
+  /** Staff with an eligible sale but marked absent in payroll: the sale counts, they earn nothing. */
+  absentSellers: number;
+  /** pool × sellers. */
+  payout: number;
+}
+
+export interface DailyBonusStaffShare extends MonthlyIncentiveStaffShare {
+  daysEarned: number;
+  /** What releasing the month would still pay: 0 once released, less anything payroll already paid. */
+  owed: number;
+}
+
+export interface DailyBonusOwnShare extends MonthlyIncentiveOwnShare {
+  daysEarned: number;
+}
+
+export interface DailyBonusSummary {
+  /** Month totals: summed team sales and total paid out (sum of daily payouts). */
+  totalStaffSales: number;
+  pool: number;
+  /** Today (Manila); zeros when today isn't in the requested month. */
+  today: DailyBonusDay;
+  /** The ladder, with progress against today's team sales. */
+  tiers: MonthlyIncentiveTier[];
+  days: DailyBonusDay[];
+  perStaff: DailyBonusStaffShare[];
+  ownShare: DailyBonusOwnShare | null;
+  releasedAt: string | null;
+  releasedBy: string | null;
+  releasedByName: string | null;
+}
+
+type Num = number | string;
+
+interface RawDay {
+  date: string;
+  totalStaffSales: Num;
+  pool: Num;
+  sellers: Num;
+  absentSellers?: Num;
+  payout: Num;
+}
+
+interface DailyBonusSummaryRaw {
+  totalStaffSales: Num;
+  pool: Num;
+  today: RawDay | null;
+  tiers: { threshold: Num; amount: Num; progressPercent: Num; isMet: boolean }[] | null;
+  days: RawDay[] | null;
+  perStaff:
+    | {
+        userId: string;
+        name: string;
+        ownSales: Num;
+        daysEarned: Num;
+        percentageShare: Num;
+        commissionShare: Num;
+      }[]
+    | null;
+  ownShare: { ownSales: Num; daysEarned: Num; percentageShare: Num; commissionShare: Num } | null;
+  releasedAt: string | null;
+  releasedBy: string | null;
+  releasedByName: string | null;
+}
+
+function mapDay(day: RawDay): DailyBonusDay {
+  return {
+    date: day.date,
+    totalStaffSales: Number(day.totalStaffSales ?? 0),
+    pool: Number(day.pool ?? 0),
+    sellers: Number(day.sellers ?? 0),
+    absentSellers: Number(day.absentSellers ?? 0),
+    payout: Number(day.payout ?? 0),
+  };
+}
+
+export async function getDailyBonusSummary(
+  dateFrom: string,
+  dateTo: string,
+  callerId: string
+): Promise<DailyBonusSummary> {
+  const [{ data, error }, owedResult] = await Promise.all([
+    supabase.rpc('daily_bonus_summary', { p_date_from: dateFrom, p_date_to: dateTo, p_caller_id: callerId }),
+    supabase.rpc('daily_bonus_owed', { p_date_from: dateFrom, p_date_to: dateTo }),
+  ]);
+  if (error) throw new Error(error.message);
+  if (owedResult.error) throw new Error(owedResult.error.message);
+  const row = data as unknown as DailyBonusSummaryRaw;
+  // One row per person per day.
+  const owedByUser = new Map<string, number>();
+  for (const entry of (owedResult.data ?? []) as { user_id: string; amount: Num }[]) {
+    owedByUser.set(entry.user_id, (owedByUser.get(entry.user_id) ?? 0) + Number(entry.amount));
+  }
+  return {
+    totalStaffSales: Number(row.totalStaffSales ?? 0),
+    pool: Number(row.pool ?? 0),
+    today: row.today ? mapDay(row.today) : { date: dateFrom, totalStaffSales: 0, pool: 0, sellers: 0, absentSellers: 0, payout: 0 },
+    tiers: (row.tiers ?? []).map((t) => ({
+      threshold: Number(t.threshold ?? 0),
+      amount: Number(t.amount ?? 0),
+      progressPercent: Number(t.progressPercent ?? 0),
+      isMet: Boolean(t.isMet),
+    })),
+    days: (row.days ?? []).map(mapDay),
+    perStaff: (row.perStaff ?? []).map((s) => ({
+      userId: s.userId,
+      name: s.name,
+      ownSales: Number(s.ownSales ?? 0),
+      daysEarned: Number(s.daysEarned ?? 0),
+      owed: owedByUser.get(s.userId) ?? 0,
+      percentageShare: Number(s.percentageShare ?? 0),
+      commissionShare: Number(s.commissionShare ?? 0),
+    })),
+    ownShare: row.ownShare
+      ? {
+          ownSales: Number(row.ownShare.ownSales ?? 0),
+          daysEarned: Number(row.ownShare.daysEarned ?? 0),
+          percentageShare: Number(row.ownShare.percentageShare ?? 0),
+          commissionShare: Number(row.ownShare.commissionShare ?? 0),
+        }
+      : null,
+    releasedAt: row.releasedAt ?? null,
+    releasedBy: row.releasedBy ?? null,
+    releasedByName: row.releasedByName ?? null,
+  };
+}
+
+/** Releases the finished month containing dateFrom: one expense per staff member with a bonus. */
+export async function releaseDailyBonus(
+  dateFrom: string,
+  dateTo: string,
+  actorId: string
+): Promise<{ releaseId: string; periodMonth: string }> {
+  const { data, error } = await supabase.rpc('release_daily_bonus', {
+    p_date_from: dateFrom,
+    p_date_to: dateTo,
+    p_actor_id: actorId,
+  });
+  if (error) throw new Error(error.message);
+  const row = data as unknown as { releaseId: string; periodMonth: string };
+  return { releaseId: row.releaseId, periodMonth: row.periodMonth };
+}
+
+export async function unreleaseDailyBonus(
+  dateFrom: string,
+  dateTo: string
+): Promise<{ unreleased: boolean; periodMonth: string | null }> {
+  const { data, error } = await supabase.rpc('unrelease_daily_bonus', {
+    p_date_from: dateFrom,
+    p_date_to: dateTo,
+  });
+  if (error) throw new Error(error.message);
+  const row = data as unknown as { unreleased: boolean; periodMonth: string | null };
+  return { unreleased: row.unreleased, periodMonth: row.periodMonth ?? null };
+}
+
+/** Same shape as getMonthlyIncentiveHistory, plus what releasing each month would still pay. */
+export async function getDailyBonusHistory(
+  year: number
+): Promise<(MonthlyIncentiveHistoryEntry & { owed: number })[]> {
+  const { data, error } = await supabase.rpc('daily_bonus_history', { p_year: year });
+  if (error) throw new Error(error.message);
+  const rows = (data as unknown as (MonthlyIncentiveHistoryRawEntry & { owed: Num })[]) ?? [];
+  return rows.map((row) => ({
+    periodMonth: row.periodMonth,
+    totalStaffSales: Number(row.totalStaffSales ?? 0),
+    pool: Number(row.pool ?? 0),
+    owed: Number(row.owed ?? 0),
     releasedAt: row.releasedAt ?? null,
     releasedBy: row.releasedBy ?? null,
     releasedByName: row.releasedByName ?? null,
