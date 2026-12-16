@@ -34,6 +34,10 @@ export interface Payslip {
   commissionOrders: number;
   bonus: number;
   bonusDays: number;
+  /** Part of `bonus` from before the period: orders fully paid after that day's payroll was approved. */
+  lateBonus: number;
+  /** YYYY-MM-DD, already counted in bonusDays. */
+  lateBonusDays: string[];
   adjustmentTotal: number;
   /** basicPay + commission + bonus + adjustmentTotal */
   gross: number;
@@ -96,6 +100,8 @@ export interface PayrollEarningsBonusItem {
   amount: number;
   /** Another payroll marks this person absent that day: no bonus unless this one has them working. */
   absentElsewhere: boolean;
+  /** From before the period, completed by a late payment. Always paid. */
+  late: boolean;
 }
 
 export interface PayslipInput {

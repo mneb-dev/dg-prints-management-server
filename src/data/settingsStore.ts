@@ -3,7 +3,7 @@ import type { AppSettings, AppSettingsInput, SpxExportDefaults } from '../types/
 
 const SETTINGS_SELECT =
   'shipping_fee, shipping_fee_luzon, shipping_fee_visayas, shipping_fee_mindanao, messenger_url, ' +
-  'convenience_fee_percent, shop_payment_methods, spx_export_defaults, updated_at';
+  'convenience_fee_percent, shop_payment_methods, spx_export_defaults, daily_bonus_payment_days, updated_at';
 
 const DEFAULT_SPX_EXPORT: SpxExportDefaults = {
   weightKg: 0.5,
@@ -22,6 +22,7 @@ interface AppSettingsRow {
   convenience_fee_percent: number | string;
   shop_payment_methods: string[] | null;
   spx_export_defaults: Partial<SpxExportDefaults> | null;
+  daily_bonus_payment_days: number;
   updated_at: string;
 }
 
@@ -37,6 +38,7 @@ function mapRowToSettings(row: AppSettingsRow): AppSettings {
     convenienceFeePercent: Number(row.convenience_fee_percent ?? 0),
     shopPaymentMethods: row.shop_payment_methods ?? ['gcash'],
     spxExportDefaults: { ...DEFAULT_SPX_EXPORT, ...(row.spx_export_defaults ?? {}) },
+    dailyBonusPaymentDays: row.daily_bonus_payment_days,
     updatedAt: row.updated_at,
   };
 }
@@ -78,6 +80,7 @@ export async function updateSettings(input: AppSettingsInput): Promise<AppSettin
   if (input.convenienceFeePercent !== undefined) patch.convenience_fee_percent = input.convenienceFeePercent;
   if (input.shopPaymentMethods !== undefined) patch.shop_payment_methods = input.shopPaymentMethods;
   if (input.spxExportDefaults !== undefined) patch.spx_export_defaults = input.spxExportDefaults;
+  if (input.dailyBonusPaymentDays !== undefined) patch.daily_bonus_payment_days = input.dailyBonusPaymentDays;
   const { data, error } = await supabase
     .from('app_settings')
     .update(patch)
