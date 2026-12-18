@@ -172,7 +172,16 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   every order write: create (portal + shop + `complete_shop_checkout`, once), `updateOrder`, OR request,
   arranged/unarranged, SPX import, commission release/unrelease, order-status rename cascade. Entries store user
   ids only; `GET /orders/:id/activity` resolves names live. A new code path that writes `orders` must append an
-  entry too. Deleting an order deletes its log (the delete is only `console.info`'d).
+  entry too. Trashing appends a `deleted` entry (note = reason) and restoring a `restored` one; a permanent delete
+  from Trash deletes the log (only `console.info`'d).
+- **Order Trash** (migration `20261218090000_add_order_trash.sql` — apply before deploying): `DELETE /orders/:id`
+  (`manage_orders`, body `{ reason }` 3–500 chars, required for everyone) calls `trash_order`, which copies the order
+  (`to_jsonb(orders.*)` + `order_items` + `order_or_requests` + linked `shop_checkouts` ids) into `trashed_orders` and
+  deletes it from `orders` — so no report/RPC reading `orders` needs a trash filter. Admin/superadmin only:
+  `GET /orders/trash`, `/trash/count`, `/trash/:id`, `POST /trash/:id/restore` (`restore_trashed_order`: same id +
+  order number, original `fully_paid_at`, dangling user/expense/payslip refs nulled; 409 if the id/number is taken),
+  `DELETE /trash/:id` (permanent). A new column on `orders` is carried automatically; a new **child table** of
+  `orders` must be added to both RPCs.
 - **Settings cache**: `getSettingsCached()` (30 s, per server instance, cleared by `updateSettings`) is for the
   public shop's read-only routes only; anything that charges money (checkout) uses `getSettings()`.
 - IDs for new products/options/pricing entries are generated client-side in `productStore.ts` via

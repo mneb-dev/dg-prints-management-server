@@ -129,7 +129,9 @@ export type OrderActivityAction =
   | 'spx_import'
   | 'commission_released'
   | 'commission_unreleased'
-  | 'status_renamed';
+  | 'status_renamed'
+  | 'deleted'
+  | 'restored';
 
 /**
  * One changed value. `field` is a dotted path into the order (`payment.status`,
@@ -161,6 +163,23 @@ export interface OrderActivityEntry {
 export interface OrderActivity {
   entries: (OrderActivityEntry & { byName: string })[];
   users: Record<string, string>;
+}
+
+/** An order in Trash (GET /orders/trash). `deletedByName` is resolved live from users. */
+export interface TrashedOrderSummary {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  total: number;
+  reason: string;
+  deletedBy: string | null;
+  deletedByName: string;
+  deletedAt: string;
+}
+
+/** GET /orders/trash/:id: the summary plus the order exactly as it was when deleted. */
+export interface TrashedOrderDetail extends TrashedOrderSummary {
+  order: Order;
 }
 
 export type OrderItemInput = Partial<Omit<OrderItem, 'pricing'>> & {

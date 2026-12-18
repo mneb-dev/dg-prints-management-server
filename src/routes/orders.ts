@@ -1,19 +1,25 @@
 import { Router } from 'express';
 
 import {
+  countTrashedOrders,
   createOrder,
-  deleteOrder,
   findOrdersByNumber,
   getOrder,
   getOrderStats,
+  getTrashedOrder,
   listNeedsAttention,
   listOrders,
   listSalesPoints,
   listTopCustomers,
+  listTrashedOrders,
   markOrdersArranged,
+  purgeTrashedOrder,
+  restoreTrashedOrder,
   saveOrRequest,
   searchCustomers,
   setOrderArranged,
+  trashOrder,
+  TrashRestoreConflictError,
   updateOrder,
 } from '../data/orderStore.js';
 import { getOrderActivity } from '../data/orderActivity.js';
@@ -437,6 +443,69 @@ router.post('/spx-bookings', requireRole('admin', 'superadmin'), requirePermissi
   }
 });
 
+// --- Trash (admin/superadmin): review deleted orders, restore them or delete them for good. ---
+// Registered before the /:id routes so "trash" isn't read as an order id.
+
+router.get('/trash', requireRole('admin', 'superadmin'), async (_req, res, next) => {
+  try {
+    res.json(await listTrashedOrders());
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/trash/count', requireRole('admin', 'superadmin'), async (_req, res, next) => {
+  try {
+    res.json({ count: await countTrashedOrders() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/trash/:id', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const trashed = await getTrashedOrder(req.params.id);
+    if (!trashed) {
+      res.status(404).json({ error: 'This order is no longer in Trash.' });
+      return;
+    }
+    res.json(trashed);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/trash/:id/restore', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const restored = await restoreTrashedOrder(req.params.id, req.user!.sub);
+    if (!restored) {
+      res.status(404).json({ error: 'This order is no longer in Trash.' });
+      return;
+    }
+    const order = await getOrder(req.params.id);
+    res.json(order);
+  } catch (err) {
+    if (err instanceof TrashRestoreConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.delete('/trash/:id', requireRole('admin', 'superadmin'), async (req, res, next) => {
+  try {
+    const purged = await purgeTrashedOrder(req.params.id, req.user!.sub);
+    if (!purged) {
+      res.status(404).json({ error: 'This order is no longer in Trash.' });
+      return;
+    }
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/:id/activity', async (req, res, next) => {
   try {
     const order = await getOrder(req.params.id);
@@ -659,9 +728,20 @@ router.put('/:id/arranged', requirePermission('manage_orders'), async (req, res,
   }
 });
 
+const DELETE_REASON_MIN = 3;
+const DELETE_REASON_MAX = 500;
+
+/** Moves the order to Trash (not a real delete): the reason is required, admins review it. */
 router.delete('/:id', requirePermission('manage_orders'), async (req, res, next) => {
   try {
-    const deleted = await deleteOrder(req.params.id, req.user!.sub);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (reason.length < DELETE_REASON_MIN || reason.length > DELETE_REASON_MAX) {
+      res.status(400).json({
+        error: `Give a reason for deleting this order (${DELETE_REASON_MIN}–${DELETE_REASON_MAX} characters).`,
+      });
+      return;
+    }
+    const deleted = await trashOrder(req.params.id, req.user!.sub, reason);
     if (!deleted) {
       res.status(404).json({ error: `Order not found: ${req.params.id}` });
       return;

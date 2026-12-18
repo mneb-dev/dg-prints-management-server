@@ -20,6 +20,8 @@ import type {
   Payment,
   ShippingAddress,
   StickerQuotation,
+  TrashedOrderDetail,
+  TrashedOrderSummary,
 } from '../types/order.js';
 
 interface OrderItemRow {
@@ -839,25 +841,141 @@ export async function findOrdersByNumber(
   }));
 }
 
-/** The activity log lives on the order row, so it goes with it — the deletion itself is only
- * recorded in the server logs. */
-export async function deleteOrder(id: string, actorId: string): Promise<boolean> {
+/** Moves the order to Trash (trashed_orders, see 20261218090000_add_order_trash.sql): it leaves
+ * every list and total right away, and an admin can restore it or delete it for good. The trash
+ * entry is appended to its activity log. Returns false when there's no such order. */
+export async function trashOrder(id: string, actorId: string, reason: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('trash_order', { p_id: id, p_actor: actorId, p_reason: reason });
+  if (error) throw new Error(error.message);
+  return Boolean(data);
+}
+
+interface TrashedOrderRow {
+  id: string;
+  order_number: string;
+  customer_name: string;
+  total: number | string;
+  reason: string;
+  deleted_by: string | null;
+  deleted_at: string;
+  deleted_by_user: ActorRow | ActorRow[] | null;
+}
+
+const TRASHED_ORDER_SUMMARY_SELECT =
+  'id, order_number, customer_name, total, reason, deleted_by, deleted_at, deleted_by_user:users!trashed_orders_deleted_by_fkey ( first_name, last_name )';
+
+function mapTrashedOrderSummary(row: TrashedOrderRow): TrashedOrderSummary {
+  return {
+    id: row.id,
+    orderNumber: row.order_number,
+    customerName: row.customer_name,
+    total: Number(row.total),
+    reason: row.reason,
+    deletedBy: row.deleted_by,
+    deletedByName: actorName(row.deleted_by_user),
+    deletedAt: row.deleted_at,
+  };
+}
+
+/** Everything in Trash, most recently deleted first. */
+export async function listTrashedOrders(): Promise<TrashedOrderSummary[]> {
   const { data, error } = await supabase
-    .from('orders')
+    .from('trashed_orders')
+    .select(TRASHED_ORDER_SUMMARY_SELECT)
+    .order('deleted_at', { ascending: false });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as unknown as TrashedOrderRow[]).map(mapTrashedOrderSummary);
+}
+
+export async function countTrashedOrders(): Promise<number> {
+  const { count, error } = await supabase.from('trashed_orders').select('id', { count: 'exact', head: true });
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+/** One trashed order with the full order as it was when deleted (for the Trash page preview). */
+export async function getTrashedOrder(id: string): Promise<TrashedOrderDetail | undefined> {
+  const { data, error } = await supabase
+    .from('trashed_orders')
+    .select(`${TRASHED_ORDER_SUMMARY_SELECT}, order_row, items, or_request`)
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return undefined;
+
+  const row = data as unknown as TrashedOrderRow & {
+    order_row: Record<string, unknown>;
+    items: OrderItemRow[];
+    or_request: OrRequestRow | null;
+  };
+  // The snapshot holds plain ids; resolve the people's names live, like ORDER_SELECT does.
+  const actorIds = ['created_by', 'status_updated_by', 'layout_by']
+    .map((key) => row.order_row[key])
+    .filter((value): value is string => typeof value === 'string');
+  const names = new Map<string, string>();
+  if (actorIds.length > 0) {
+    const { data: users, error: usersError } = await supabase
+      .from('users')
+      .select('id, first_name, last_name')
+      .in('id', [...new Set(actorIds)]);
+    if (usersError) throw new Error(usersError.message);
+    for (const user of (users ?? []) as (ActorRow & { id: string })[]) {
+      names.set(user.id, `${user.first_name} ${user.last_name}`.trim());
+    }
+  }
+  const nameOf = (key: string) => {
+    const value = row.order_row[key];
+    return typeof value === 'string' ? (names.get(value) ?? '') : '';
+  };
+
+  const order = mapRowToOrder({
+    ...(row.order_row as unknown as OrderRow),
+    items: Array.isArray(row.items) ? row.items : [],
+    or_request: row.or_request,
+    created_by_user: null,
+    status_updated_by_user: null,
+    layout_by_user: null,
+    created_by_name: nameOf('created_by'),
+    status_updated_by_name: nameOf('status_updated_by'),
+    layout_by_name: nameOf('layout_by'),
+  });
+  return { ...mapTrashedOrderSummary(row), order };
+}
+
+/** Thrown when a trashed order can't go back (its id or order number is taken again). */
+export class TrashRestoreConflictError extends Error {}
+
+/** Puts a trashed order back as it was. Returns false when it isn't in Trash. */
+export async function restoreTrashedOrder(id: string, actorId: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('restore_trashed_order', { p_id: id, p_actor: actorId });
+  if (error) {
+    if (error.code === 'P0409') throw new TrashRestoreConflictError(error.message);
+    throw new Error(error.message);
+  }
+  return Boolean(data);
+}
+
+/** Permanently deletes a trashed order (and with it its activity log). Only recorded in the
+ * server logs. Returns false when it isn't in Trash. */
+export async function purgeTrashedOrder(id: string, actorId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('trashed_orders')
     .delete()
     .eq('id', id)
-    .select('id, order_number, customer_name, total');
+    .select('id, order_number, customer_name, total, reason, deleted_by');
   if (error) throw new Error(error.message);
-  const deleted = data?.[0];
-  if (deleted) {
-    console.info('[order-activity] order deleted', {
-      orderId: deleted.id,
-      orderNumber: deleted.order_number,
-      customerName: deleted.customer_name,
-      total: Number(deleted.total),
+  const purged = data?.[0];
+  if (purged) {
+    console.info('[order-activity] order permanently deleted from trash', {
+      orderId: purged.id,
+      orderNumber: purged.order_number,
+      customerName: purged.customer_name,
+      total: Number(purged.total),
+      reason: purged.reason,
+      trashedBy: purged.deleted_by,
       by: actorId,
       at: new Date().toISOString(),
     });
   }
-  return Boolean(deleted);
+  return Boolean(purged);
 }
