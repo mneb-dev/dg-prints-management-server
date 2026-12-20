@@ -1,10 +1,13 @@
 import type { NextFunction, Request, Response } from 'express';
+import bcrypt from 'bcryptjs';
 import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
 
 import {
   approvePayroll,
   deleteDraftPayroll,
   getPayroll,
+  getMyPayslip,
   getPayrollEarnings,
   listMyPayslips,
   listPayrolls,
@@ -13,6 +16,7 @@ import {
   reopenPayroll,
   savePayroll,
 } from '../data/payrollStore.js';
+import { getUserByIdWithHash } from '../data/userStore.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { PAYROLL_DAY_STATUSES } from '../types/payroll.js';
 import type { PayrollDay, PayrollInput, PayrollItem, PayslipInput } from '../types/payroll.js';
@@ -149,6 +153,48 @@ router.get(
       return;
     }
     res.json(await listMyPayslips(req.user!.sub, parsePage(req.query.page), pageSize));
+  })
+);
+
+// Per server instance, keyed by the signed-in user. Only wrong passwords count.
+const openPayslipLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) => `payslip-open:${req.user!.sub}`,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many wrong passwords. Please try again in a few minutes.' },
+});
+
+// A payslip's amounts, only after the staff member re-enters their password (shared computers).
+// A wrong password is a 403, not a 401: the portal signs the user out on any 401.
+router.post(
+  '/mine/:payslipId/open',
+  openPayslipLimiter,
+  handle(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const { payslipId } = req.params;
+    if (!UUID_REGEX.test(payslipId)) {
+      res.status(404).json({ error: 'Payslip not found' });
+      return;
+    }
+    const password = req.body?.password;
+    if (typeof password !== 'string' || !password) {
+      res.status(400).json({ error: '"password" is required' });
+      return;
+    }
+    const user = await getUserByIdWithHash(req.user!.sub);
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      res.status(403).json({ error: 'Incorrect password.' });
+      return;
+    }
+    const payslip = await getMyPayslip(req.user!.sub, payslipId);
+    if (!payslip) {
+      res.status(404).json({ error: 'Payslip not found' });
+      return;
+    }
+    res.json(payslip);
   })
 );
 
