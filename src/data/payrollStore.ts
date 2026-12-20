@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabaseClient.js';
 import type {
   MyPayslip,
+  MyPayslipSummary,
   Payroll,
   PayrollEarnings,
   PayrollEarningsBonusItem,
@@ -40,18 +41,54 @@ export async function getPayroll(id: string): Promise<Payroll | null> {
   return callRpc<Payroll | null>('get_payroll', { p_id: id });
 }
 
-/** One staff member's approved payslips. Callers must pass the signed-in user's own id. */
+/** One staff member's approved payslips, without amounts. Callers must pass the signed-in user's own id. */
 export async function listMyPayslips(
   userId: string,
   page: number,
   pageSize: number
-): Promise<{ items: MyPayslip[]; total: number }> {
+): Promise<{ items: MyPayslipSummary[]; total: number }> {
   const { rows, total } = await callRpc<{ rows: MyPayslip[]; total: number }>('my_payslips', {
     p_user_id: userId,
     p_limit: pageSize,
     p_offset: (page - 1) * pageSize,
   });
-  return { items: rows, total };
+  // The list never carries pay: anyone at an unlocked computer could read it.
+  const items = (rows ?? []).map(
+    ({ id, periodStart, periodEnd, releaseDate, approvedAt, daysWorked, halfDays, absentDays }) => ({
+      id,
+      periodStart,
+      periodEnd,
+      releaseDate,
+      approvedAt,
+      daysWorked,
+      halfDays,
+      absentDays,
+    })
+  );
+  return { items, total };
+}
+
+/** One of the user's own payslips with its amounts, or null if it isn't theirs or not approved yet. */
+export async function getMyPayslip(userId: string, payslipId: string): Promise<MyPayslip | null> {
+  const { data, error } = await supabase
+    .from('payslips')
+    .select('payroll_id')
+    .eq('id', payslipId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const payroll = await getPayroll(data.payroll_id as string);
+  if (!payroll || payroll.status !== 'approved' || !payroll.approvedAt) return null;
+  const payslip = payroll.payslips.find((slip) => slip.id === payslipId && slip.userId === userId);
+  if (!payslip) return null;
+  return {
+    ...payslip,
+    periodStart: payroll.periodStart,
+    periodEnd: payroll.periodEnd,
+    releaseDate: payroll.releaseDate,
+    approvedAt: payroll.approvedAt,
+  };
 }
 
 /** Active staff with a daily rate. Its own query (not /users) because that route needs manage_users,

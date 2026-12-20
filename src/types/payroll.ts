@@ -78,6 +78,13 @@ export interface MyPayslip extends Payslip {
   approvedAt: string;
 }
 
+/** A staff member's payslip in their own list: dates and attendance only, no amounts. The amounts
+ * (`MyPayslip`) are only sent after they re-enter their password. */
+export type MyPayslipSummary = Pick<
+  MyPayslip,
+  'id' | 'periodStart' | 'periodEnd' | 'releaseDate' | 'approvedAt' | 'daysWorked' | 'halfDays' | 'absentDays'
+>;
+
 /** Someone who can be put on a payroll: active staff with a daily rate. */
 export interface PayrollStaff {
   id: string;

@@ -149,7 +149,9 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   `monthly_incentive_summary` reports a ₱0 pool, `release_monthly_incentive` refuses, and its history stops at 2026-12.
   Migration `20261215090000_add_daily_sales_bonus.sql` must be applied before deploying (`getExpense`/list select the new column).
 - **Payroll** (`/api/payroll`, `src/routes/payroll.ts`, `src/data/payrollStore.ts`): admin/superadmin save a **draft**, then
-  approve it. `GET /mine` is the only route staff can use: always the token's own user id, approved only. Net = basic
+  approve it. Staff use only `GET /mine` (always the token's own user id, approved only, **no amounts** — dates and
+  attendance) and `POST /mine/:payslipId/open` `{ password }` (re-checks the password with bcrypt; wrong = 403, never 401,
+  since the portal signs out on 401; 5 wrong tries / 5 min per user → 429; returns the full payslip, `no-store`). Net = basic
   (daily rate × days; half = 0.5, absent = 0) + layout commissions (paid, unreleased, orders created up to the period end) +
   daily bonus (every calendar day in the period) + adjustments (admin-added extra pay) − deductions. Draft amounts are live (`payroll_lines`)
   and frozen on approval; `approve_payroll` takes the total the admin saw and refuses (409) if it changed. Approval creates one
