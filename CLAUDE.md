@@ -156,7 +156,8 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   daily bonus (every calendar day in the period) + adjustments (admin-added extra pay) − deductions. Draft amounts are live (`payroll_lines`)
   and frozen on approval; `approve_payroll` takes the total the admin saw and refuses (409) if it changed. Approval creates one
   expense per person dated the release date (marker `expenses.payroll_id`, auto-source `payroll`, locked) and marks what it
-  paid: `orders.commission_payslip_id` and `payslip_bonus_days`. `reopen_payroll` reverses all of it. Incentives releases
+  paid: `orders.commission_payslip_id` and `payslip_bonus_days`. The expense's note is the full pay breakdown (`payroll_expense_note`,
+  migration `20261223090000_payroll_expense_notes.sql`), so `PUT /expenses/:id` allows 5,000 characters for those. `reopen_payroll` reverses all of it. Incentives releases
   skip what payroll paid (`daily_bonus_owed`, `commission_owed`), and `unrelease_commission_orders` refuses payroll-paid
   orders. **Any new code that pays staff must take the `staff_payouts` advisory lock and use those `_owed` functions.**
   Bonus days go through `payroll_bonus_owed` (drops that payroll's own absent days); `payroll_earnings` returns per-day
