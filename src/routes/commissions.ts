@@ -188,7 +188,7 @@ router.post('/monthly-incentive-summary/unrelease', requireRole('admin', 'supera
   }
 });
 
-// Daily sales bonus (from 2027-01-01): one calendar month per call. Same visibility as the
+// Daily Team Bonus (from 2027-01-01): one calendar month per call. Same visibility as the
 // monthly summary -- staff see the team totals and their own share, never days or perStaff.
 router.get('/daily-bonus-summary', async (req, res, next) => {
   try {

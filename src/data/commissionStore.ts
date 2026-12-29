@@ -314,7 +314,7 @@ export async function getMonthlyIncentiveHistory(year: number): Promise<MonthlyI
   }));
 }
 
-// --- Daily sales bonus (from 2027-01-01; see 20261215090000_add_daily_sales_bonus.sql) ---------
+// --- Daily Team Bonus (from 2027-01-01; see 20261215090000_add_daily_sales_bonus.sql) ---------
 
 export interface DailyBonusDay {
   date: string;
