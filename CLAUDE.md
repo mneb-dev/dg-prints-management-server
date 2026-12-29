@@ -130,16 +130,18 @@ or `.env.production.example` to `.env.production` for a production deploy, and s
   `&excludeSundays=1` → `p_exclude_sundays` drops Sunday orders, Sunday expenses and Sundays from the series
   (portal shows it only while "Sold by" is set); migration `20261210100000_finance_summary_exclude_sundays.sql`
   must be applied before deploying.
-- **Daily sales bonus** (live now, every day counts — no start date; replaces the monthly Sales-target bonus, which
+- **Daily Team Bonus** (formerly "Daily sales bonus"; days before `daily_bonus_start_date()` = 2027-01-01 earn nothing, but
+  `daily_bonus_summary` still returns their sales and tier progress for the portal's preview — migration
+  `20261229090000_daily_bonus_start_date.sql`, after all the others here; replaces the monthly Sales-target bonus, which
   ends at `monthly_incentive_end_date()` = 2027-01-01): tiers in `daily_bonus_tiers` (`/api/daily-bonus-tiers`, same rules as `/api/incentive-tiers`).
   Each Manila day (`created_at at time zone 'Asia/Manila'`), eligible staff sales (same rule as the monthly bonus) pick the
   highest tier reached; every staff member with an eligible sale that day earns that full amount (no split),
   except on days payroll marks them absent (`daily_bonus_absences`, drafts included; half days still earn). An absent
   person's sales still count toward the team's target (`absentSellers` per day).
   An order counts only if fully paid within `app_settings.daily_bonus_payment_days` days of creation (default 7, Settings →
-  Daily sales bonus). `orders.fully_paid_at` is set by a trigger (null on a paid order = unknown, counts). Paid in time but after
+  Daily Team Bonus). `orders.fully_paid_at` is set by a trigger (null on a paid order = unknown, counts). Paid in time but after
   that day's payroll was approved → `payroll_late_bonus` adds it to the next payroll (`lateBonus`/`lateBonusDays`); only late
-  payments do this, never tier changes. Migration `20261217120000_daily_bonus_payment_limit.sql`, last of the four, before
+  payments do this, never tier changes. Migration `20261217120000_daily_bonus_payment_limit.sql`, before
   deploying (`getSettings` selects the column).
   `daily_bonus_summary` (month: `days` with `pool` = amount each, `sellers`, `payout`; `today` + tier progress;
   month `pool` = total paid out; `perStaff` with `daysEarned`; `percentageShare` = share of the month's payout) and

@@ -73,7 +73,7 @@ router.put('/:id', requireSuperadminOrPermission('manage_settings'), async (req,
       amount: req.body?.amount,
     });
     if (!updated) {
-      res.status(404).json({ error: `Daily bonus tier not found: ${req.params.id}` });
+      res.status(404).json({ error: `Daily Team Bonus tier not found: ${req.params.id}` });
       return;
     }
     res.json(updated);
@@ -92,12 +92,12 @@ router.delete('/:id', requireSuperadminOrPermission('manage_settings'), async (r
     // rather than letting the daily bonus silently go permanently unearnable.
     const remaining = await countDailyBonusTiers();
     if (remaining <= 1) {
-      res.status(400).json({ error: 'At least one daily bonus tier is required.' });
+      res.status(400).json({ error: 'At least one Daily Team Bonus tier is required.' });
       return;
     }
     const deleted = await deleteDailyBonusTier(req.params.id);
     if (!deleted) {
-      res.status(404).json({ error: `Daily bonus tier not found: ${req.params.id}` });
+      res.status(404).json({ error: `Daily Team Bonus tier not found: ${req.params.id}` });
       return;
     }
     res.status(204).send();
